@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Energy Theft Detection – Live Simulator</title>
+<meta name="claude:search" content="Interactive simulator and analytics dashboard for a 9 V smart electricity meter with two ACS712 current sensors, an ESP32, a bypass switch and a theft alert. Toggle the bypass, change the load, and watch source vs metered current, power, energy and alarms. Looks like an IoT energy monitoring dashboard.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f4f6fb;--card:#fff;--tx:#14213d;--mut:#667;--bd:#d9deea;--ok:#12926b;--bad:#d62839;--a:#1d4ed8;--b:#e07a00;--lcd:#1b3fa0;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e1424;--card:#172038;--tx:#e8ecf7;--mut:#93a0bd;--bd:#2a3555;--ok:#34d3a0;--bad:#ff5a69;--a:#6ea0ff;--b:#ffa94d}}
+:root[data-theme="dark"]{--bg:#0e1424;--card:#172038;--tx:#e8ecf7;--mut:#93a0bd;--bd:#2a3555;--ok:#34d3a0;--bad:#ff5a69;--a:#6ea0ff;--b:#ffa94d}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:14px}
+h1{font-size:19px;margin:0 0 2px}.sub{color:var(--mut);margin-bottom:12px}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));max-width:1200px;margin:auto}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px}
+.card h2{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);margin:0 0 8px}
+.banner{max-width:1200px;margin:0 auto 12px;padding:12px 16px;border-radius:12px;font-weight:700;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;border:2px solid var(--ok);color:var(--ok);background:var(--card)}
+.banner.t{border-color:var(--bad);color:#fff;background:var(--bad);animation:bl .6s infinite alternate}
+@keyframes bl{to{opacity:.65}}
+.kp{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.k{border:1px solid var(--bd);border-radius:8px;padding:8px}.k small{color:var(--mut);display:block;font-size:11px}.k b{font-size:20px;font-variant-numeric:tabular-nums}
+.lcd{background:var(--lcd);color:#d8e6ff;font:600 16px/1.5 ui-monospace,Menlo,Consolas,monospace;padding:10px 12px;border-radius:6px;border:3px solid #0c2260;white-space:pre}
+.lcd.t{background:#9b1c28}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:9px 0;flex-wrap:wrap}
+input[type=range]{flex:1;min-width:120px}
+button,select{font:inherit;border:1px solid var(--bd);background:var(--card);color:var(--tx);border-radius:8px;padding:7px 11px;cursor:pointer}
+button.on{background:var(--bad);color:#fff;border-color:var(--bad)}button.p{background:var(--a);color:#fff;border-color:var(--a)}
+canvas{width:100%;height:210px;display:block}
+.lg{display:flex;gap:14px;font-size:12px;color:var(--mut);margin-top:4px}.lg i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px}
+#log{height:150px;overflow:auto;font:12px ui-monospace,Menlo,monospace}#log div{padding:2px 0;border-bottom:1px dashed var(--bd)}
+.tbl{width:100%;border-collapse:collapse;font-size:12px}.tbl td{padding:3px 0;border-bottom:1px solid var(--bd)}.tbl td:last-child{text-align:right;font-variant-numeric:tabular-nums}
+svg text{fill:var(--tx);font:11px system-ui}.w{stroke:var(--mut);stroke-width:3;fill:none}.fl{stroke:var(--a);stroke-width:3;fill:none;stroke-dasharray:6 6;animation:d .5s linear infinite}.fb{stroke:var(--bad)}@keyframes d{to{stroke-dashoffset:-12}}
+</style></head><body>
+<h1>⚡ Smart Meter &amp; Energy Theft Detection – Live Simulator</h1>
+<div class="sub">9 V Li-ion pack · 2× ACS712-5A · ESP32 (12-bit ADC) · bypass switch · buzzer · LCD · IoT dashboard</div>
+<div id="ban" class="banner"><span id="bt">✔ NORMAL – metered current matches source</span><button id="mute">🔊 Buzzer on</button></div>
+<div class="grid">
+<div class="card"><h2>Control panel</h2>
+<div class="row"><span>Main switch</span><button id="bm" class="p">ON</button></div>
+<div class="row"><span>Bypass switch (theft)</span><button id="bb">OPEN (normal)</button></div>
+<div class="row"><span>Bypass share of load</span><input id="sh" type="range" min="10" max="95" value="60"><b id="shv">60%</b></div>
+<div class="row"><span>Load</span><select id="ld"><option value="0.20">3 LEDs (0.20 A)</option><option value="0.45" selected>9 LEDs + fan (0.45 A)</option><option value="0.85">Lamp (0.85 A)</option></select></div>
+<div class="row"><span>Fine-tune load</span><input id="lf" type="range" min="0.05" max="1" step="0.01" value="0.45"><b id="lfv">0.45 A</b></div>
+<div class="row"><span>Sensor noise (mA)</span><input id="nz" type="range" min="0" max="40" value="12"><b id="nzv">12</b></div>
+<div class="row"><span>Detect threshold (A)</span><input id="th" type="range" min="0.03" max="0.3" step="0.01" value="0.08"><b id="thv">0.08</b></div>
+<div class="row"><span>Time speed</span><select id="sp"><option value="1">1× real</option><option value="60" selected>60×</option><option value="600">600×</option></select><button id="rs">Reset</button></div>
+</div>
+<div class="card"><h2>ESP32 LCD (16×2 → shown 20×4)</h2><div id="lcd" class="lcd"></div>
+<div class="kp" style="margin-top:10px">
+<div class="k"><small>Supply V</small><b id="V">–</b></div><div class="k"><small>Source Is</small><b id="Is">–</b></div><div class="k"><small>Metered Im</small><b id="Im">–</b></div>
+<div class="k"><small>Power</small><b id="P">–</b></div><div class="k"><small>Stolen I</small><b id="Ld">–</b></div><div class="k"><small>Theft %</small><b id="Lp">–</b></div></div></div>
+<div class="card" style="grid-column:1/-1"><h2>Live current – Is vs Im (A)</h2><canvas id="ch" width="1100" height="210"></canvas>
+<div class="lg"><span><i style="background:var(--a)"></i>Is (sensor 1, source)</span><span><i style="background:var(--b)"></i>Im (sensor 2, metered)</span><span><i style="background:var(--bad)"></i>Theft alarm window</span></div></div>
+<div class="card"><h2>Power path</h2>
+<svg viewBox="0 0 360 150" width="100%"><rect x="4" y="50" width="52" height="40" rx="6" fill="none" class="w"/><text x="10" y="74">9V pack</text>
+<path class="w" d="M56 70H110"/><rect x="110" y="52" width="56" height="36" rx="5" fill="none" class="w"/><text x="116" y="74">ACS712-1</text>
+<path class="w" d="M166 70H190"/><path id="p1" class="w" d="M190 70V40H220"/><rect x="220" y="24" width="56" height="32" rx="5" fill="none" class="w"/><text x="226" y="44">ACS712-2</text><path class="w" d="M276 40H300V70H314"/>
+<path id="p2" class="w" d="M190 70V110H220"/><rect x="220" y="96" width="56" height="28" rx="5" fill="none" class="w"/><text x="228" y="114">Bypass</text><path class="w" d="M276 110H300V70"/>
+<rect x="314" y="52" width="42" height="36" rx="6" fill="none" class="w"/><text x="322" y="74">Load</text></svg></div>
+<div class="card"><h2>Energy analytics (cumulative)</h2><table class="tbl">
+<tr><td>Actual consumed (Is·V)</td><td id="Ea">0</td></tr><tr><td>Billed by meter (Im·V)</td><td id="Eb">0</td></tr>
+<tr><td>Unbilled / stolen</td><td id="Es">0</td></tr><tr><td>Theft share of energy</td><td id="Ep">0</td></tr>
+<tr><td>Battery SoC (2200 mAh)</td><td id="soc">100%</td></tr><tr><td>Theft events</td><td id="ev">0</td></tr>
+<tr><td>ADC raw S1 / S2 (0–4095)</td><td id="adc">–</td></tr></table></div>
+<div class="card"><h2>Event log (IoT notifications)</h2><div id="log"></div></div>
+</div>
+<script>
+const $=i=>document.getElementById(i);
+const S={on:true,byp:false,mute:false,Ea:0,Eb:0,ev:0,cnt:0,theft:false,Q:0,H:[],Is:0,Im:0,V:9,tm:0};
+function lg(m,c){const d=document.createElement('div');d.textContent=new Date().toLocaleTimeString()+'  '+m;if(c)d.style.color=c;$('log').prepend(d)}
+function beep(){if(S.mute)return;try{const a=S.ac||(S.ac=new (window.AudioContext||window.webkitAudioContext)()),o=a.createOscillator(),g=a.createGain();o.frequency.value=2700;g.gain.value=.05;o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+.12)}catch(e){}}
+function g(x){return Math.max(0,x)}
+function nz(){return(Math.random()+Math.random()+Math.random()-1.5)*(+$('nz').value/1000)*1.3}
+function ups(){$('shv').textContent=$('sh').value+'%';$('lfv').textContent=(+$('lf').value).toFixed(2)+' A';$('nzv').textContent=$('nz').value;$('thv').textContent=(+$('th').value).toFixed(2)}
+['sh','lf','nz','th'].forEach(i=>$(i).oninput=ups);
+$('ld').onchange=()=>{$('lf').value=$('ld').value;ups()};
+$('bm').onclick=()=>{S.on=!S.on;$('bm').textContent=S.on?'ON':'OFF';$('bm').className=S.on?'p':''};
+$('bb').onclick=()=>{S.byp=!S.byp;$('bb').textContent=S.byp?'CLOSED (bypass!)':'OPEN (normal)';$('bb').className=S.byp?'on':'';lg(S.byp?'Bypass switch CLOSED (simulated tampering)':'Bypass switch opened',S.byp?'var(--bad)':'')};
+$('mute').onclick=()=>{S.mute=!S.mute;$('mute').textContent=S.mute?'🔇 Buzzer muted':'🔊 Buzzer on'};
+$('rs').onclick=()=>{S.Ea=S.Eb=S.ev=S.cnt=S.Q=0;S.theft=false;S.H=[];$('log').innerHTML='';lg('Simulation reset')};
+function step(dt){
+ const il=S.on?+$('lf').value:0,share=S.byp?+$('sh').value/100:0;
+ const Is_t=il,Im_t=il*(1-share);
+ const V=S.on?9.0-0.32*Is_t-0.6*(1-Math.min(1,(2200-S.Q*1000/3600*0+0)/2200))*0:9.0-0.32*Is_t;
+ const soc=Math.max(0,1-S.Q/2.2);const Vb=(8.0+1.0*soc)-0.32*Is_t;
+ const Is=Is_t+nz(),Im=Im_t+nz(),Vm=Vb+(Math.random()-.5)*.03;
+ // ACS712-5A: 2.5V + 0.185 V/A, ESP32 ADC 12-bit 3.3V via 2:3 divider -> counts
+ const a1=Math.round((2.5+.185*Is)*(2/3)/3.3*4095),a2=Math.round((2.5+.185*Im)*(2/3)/3.3*4095);
+ S.Is=g(Is);S.Im=g(Im);S.V=Vm;
+ const loss=S.Is-S.Im,ratio=S.Is>0.05?loss/S.Is:0;
+ const hit=loss>+$('th').value&&ratio>0.1&&S.on;
+ S.cnt=hit?Math.min(S.cnt+1,10):Math.max(S.cnt-1,0);
+ if(!S.theft&&S.cnt>=5){S.theft=true;S.ev++;lg('⚠ THEFT DETECTED  Is='+S.Is.toFixed(2)+'A Im='+S.Im.toFixed(2)+'A  loss='+(ratio*100).toFixed(0)+'%  → buzzer + push notification','var(--bad)')}
+ if(S.theft&&S.cnt===0){S.theft=false;lg('✔ Normal restored','var(--ok)')}
+ const k=dt*+$('sp').value/3600; // hours simulated
+ S.Ea+=Is_t*Vb*k;S.Eb+=Im_t*Vb*k;S.Q+=Is_t*k;
+ S.H.push([S.Is,S.Im,S.theft]);if(S.H.length>150)S.H.shift();
+ S.d={V:Vm,P:S.Is*Vm,ld:loss,rt:ratio,a1,a2,soc};
+}
+function draw(){
+ const c=$('ch'),x=c.getContext('2d'),w=c.width,h=c.height,cs=getComputedStyle(document.documentElement);
+ x.clearRect(0,0,w,h);const m=1.2;x.strokeStyle=cs.getPropertyValue('--bd');x.fillStyle=cs.getPropertyValue('--mut');x.font='11px sans-serif';
+ for(let i=0;i<=4;i++){const y=h-18-(h-26)*i/4;x.beginPath();x.moveTo(30,y);x.lineTo(w,y);x.stroke();x.fillText((m*i/4).toFixed(1),2,y+4)}
+ const n=150,X=i=>30+(w-34)*i/(n-1),Y=v=>h-18-(h-26)*Math.min(v,m)/m,off=n-S.H.length;
+ x.fillStyle='rgba(214,40,57,.15)';S.H.forEach((p,i)=>{if(p[2])x.fillRect(X(i+off),4,(w-34)/n+1,h-22)});
+ [[0,'--a'],[1,'--b']].forEach(([j,col])=>{x.beginPath();x.strokeStyle=cs.getPropertyValue(col);x.lineWidth=2;S.H.forEach((p,i)=>{i?x.lineTo(X(i+off),Y(p[j])):x.moveTo(X(i+off),Y(p[j]))});x.stroke()});
+}
+function ui(){
+ const d=S.d,t=S.theft;
+ $('V').textContent=d.V.toFixed(2)+' V';$('Is').textContent=S.Is.toFixed(2)+' A';$('Im').textContent=S.Im.toFixed(2)+' A';
+ $('P').textContent=d.P.toFixed(2)+' W';$('Ld').textContent=g(d.ld).toFixed(2)+' A';$('Lp').textContent=(g(d.rt)*100).toFixed(0)+'%';
+ const l=$('lcd');l.className='lcd'+(t?' t':'');
+ l.textContent='V:'+d.V.toFixed(2)+'V  P:'+d.P.toFixed(2)+'W\nIs:'+S.Is.toFixed(2)+'A Im:'+S.Im.toFixed(2)+'A\nE:'+(S.Ea).toFixed(3)+'Wh\n'+(t?'!! THEFT DETECTED !!':'Status: NORMAL      ');
+ const b=$('ban');b.className='banner'+(t?' t':'');$('bt').textContent=t?'🚨 ENERGY THEFT DETECTED – bypass path suspected ('+(d.rt*100).toFixed(0)+'% of current unmetered)':'✔ NORMAL – metered current matches source';
+ const un=S.Ea-S.Eb;$('Ea').textContent=S.Ea.toFixed(3)+' Wh';$('Eb').textContent=S.Eb.toFixed(3)+' Wh';$('Es').textContent=un.toFixed(3)+' Wh';
+ $('Ep').textContent=(S.Ea>0?un/S.Ea*100:0).toFixed(1)+'%';$('soc').textContent=(d.soc*100).toFixed(1)+'%';$('ev').textContent=S.ev;$('adc').textContent=d.a1+' / '+d.a2;
+ $('p2').setAttribute('class','w fl'+(S.byp&&S.on?' fb':''));$('p1').setAttribute('class','w'+(S.on?' fl':''));
+ if(!S.byp||!S.on)$('p2').setAttribute('class','w');
+}
+let lt=performance.now(),bt=0;
+setInterval(()=>{const n=performance.now(),dt=(n-lt)/1000;lt=n;step(dt);ui();draw();if(S.theft&&(bt=(bt+1)%2)===0)beep()},200);
+ups();lg('Simulation started – toggle the bypass switch to simulate theft');
+</script></body></html>
